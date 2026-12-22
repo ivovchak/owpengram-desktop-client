@@ -2979,8 +2979,13 @@ void MainWidget::ensureThirdColumnResizeAreaCreated() {
 		if (Owpengram::Claude::PanelInThirdColumn(_controller)) {
 			// The Claude panel has its own width (up to half of chat +
 			// panel), Info keeps its usual one.
-			Owpengram::Claude::Access().setPanelWidth(newWidth);
-			updateControlsGeometry();
+			auto &access = Owpengram::Claude::Access();
+			const auto was = access.panelWidth();
+			access.setPanelWidth(newWidth);
+			// Layout sends a synthetic mouse move that gets back here.
+			if (access.panelWidth() != was) {
+				updateControlsGeometry();
+			}
 			return;
 		}
 		Core::App().settings().setThirdColumnWidth(newWidth);
