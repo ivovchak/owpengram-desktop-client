@@ -1,0 +1,25 @@
+Always draw the macOS window title in 13px bold.
+
+When Qt does not resolve .AppleSystemUIFont, lib_ui falls back to
+Helvetica Neue in a large regular font sized from the title height.
+
+Apply from the repository root:
+  git -C Telegram/lib_ui apply ../build/patches/lib_ui/0001-mac-title-font-size.patch
+
+diff --git a/ui/platform/mac/ui_window_title_mac.mm b/ui/platform/mac/ui_window_title_mac.mm
+index 484ee9d9..ccb9b717 100644
+--- a/ui/platform/mac/ui_window_title_mac.mm
++++ b/ui/platform/mac/ui_window_title_mac.mm
+@@ -101,11 +101,7 @@
+ 				LOG(("Title Font: %1").arg(family));
+ 				return true;
+ 			}();
+-			const auto apple = (family == u".AppleSystemUIFont"_q);
+-			setFromFont(style::font(
+-				apple ? 13 : (height * 15) / 24,
+-				apple ? style::FontFlag::Bold : style::FontFlag(),
+-				family));
++			setFromFont(style::font(13, style::FontFlag::Bold, family));
+ 			break;
+ 		}
+ 	}
