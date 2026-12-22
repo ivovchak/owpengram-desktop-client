@@ -11,12 +11,11 @@ experience. Use the official network, your own private server, or any community
 node — each account independent, all in one app. Private by design, comfortable
 to use, and free from lock-in.
 
-> 🪟🐧 **Available now for Windows and Linux** — grab a build from the
+> 🪟🍎🐧 **Available now for Windows, macOS and Linux** — grab a build from the
 > [Releases](https://github.com/owpengram/owpengram-desktop-client/releases)
-> tab. The web client is live at [web.owpengram.org](https://web.owpengram.org);
-> macOS is planned.
+> tab. The web client is live at [web.owpengram.org](https://web.owpengram.org).
 
-> 🔗 Built on **MTProto API layer 232**, on top of Telegram Desktop `v7.3.5`.
+> 🔗 Built on **MTProto API layer 237**, on top of Telegram Desktop `v7.5.2`.
 
 <p align="center">
   <img src="media/readme/desktop_hero.png" alt="OwpenGram Desktop — chats" width="880">
@@ -31,14 +30,25 @@ Builds live in the
 
 | Platform | File | What it is |
 |---|---|---|
-| 🪟 Windows | Windows x64 build | Unpack and run. Built against Qt 6, like the official Windows client. |
-| 🐧 Ubuntu / Debian | `owpengram-desktop_<version>_amd64.deb` | A real distro package for **Ubuntu 18.04+ / Debian 10+** — installs to `/usr/bin`, adds the app-menu entry with proper icons, and a D-Bus activation service. Install with `sudo apt install ./owpengram-desktop_<version>_amd64.deb`. |
-| 🐧 Any modern distro | `OwpenGram` | **Not an installer — the client binary itself.** `chmod +x OwpenGram && ./OwpenGram` and you're in. Qt, WebRTC and the X11/EGL client libraries are bundled and lazy-loaded, so it needs nothing but a current glibc. |
+| 🪟 Windows | `OwpenGram-setup-x64.exe` | **The installer — pick this one.** Installs for your Windows user only, no admin rights: Start menu and desktop shortcuts, `tg://` and `owpg://` links, an entry in *Apps & features* to remove it. Already using `OwpenGram.exe`? Setup offers to copy your accounts over. Windows 10/11 x64. |
+| 🪟 Windows, portable | `OwpenGram.exe` | **The client itself, no installer** — put it in a folder of its own and run it; it keeps its data next to itself. Windows 10/11 x64, built against Qt 6 like the official Windows client. |
+| 🍎 macOS | `OwpenGram-macos.dmg` | Open the disk image and drag OwpenGram to Applications. Apple Silicon and Intel. The build is not notarized yet, so the first time you open it, right-click the app and choose **Open**. |
+| 🐧 Ubuntu / Debian | `OwpenGram.deb` | A real distro package for **Ubuntu 18.04+ / Debian 10+** — installs to `/usr/bin`, adds the app-menu entry with proper icons, the `tg://` and `owpg://` link handlers, and a D-Bus activation service. Install with `sudo apt install ./OwpenGram.deb`. |
+| 🐧 Fedora / RHEL | `OwpenGram.rpm` | The same package for **Fedora and Red Hat Enterprise Linux 9+ (Rocky, Alma)** — the same `/usr/bin` install, app-menu entry, icons, link handlers and D-Bus service. Install with `sudo dnf install ./OwpenGram.rpm`. |
+| 🐧 Any modern distro | `OwpenGram` | **Not an installer — the client binary itself.** `chmod +x OwpenGram && ./OwpenGram` and you're in. Qt and WebRTC are bundled; it needs glibc 2.28+ and GTK 3 (present on any desktop), and loads the X11/Wayland/EGL libraries of your system at runtime. |
+| 🐧 Arch, others | `OwpenGram-linux-x64.tar.gz` | The same binary plus [`install-linux.sh`](install-linux.sh), its icons and desktop files: unpack and run `./install-linux.sh ./OwpenGram` for the app-menu entry and link handlers under `~/.local`, no root needed. |
 
-Both Linux files come out of the same portable build, so pick by taste: the
-`.deb` if you want OwpenGram registered as an installed app, the bare binary if
-you'd rather keep it self-contained or your distro isn't Debian-based. On a
-Debian-based distro you can use either.
+On Windows both files are the same app and both update themselves. The
+installer puts it in `%LOCALAPPDATA%\Programs\OwpenGram` (your accounts live
+next to it in `tdata`; uninstalling asks before deleting them). Neither file is
+code-signed yet, so Windows SmartScreen may say *Windows protected your PC*:
+click **More info → Run anyway**.
+
+All Linux files come out of the same portable build, so pick by taste: the
+`.deb` or `.rpm` if you want OwpenGram registered as an installed app, the bare
+binary if you'd rather keep it self-contained or your distro is neither
+Debian- nor Fedora-based. Both packages update themselves from the app, through
+the system's password prompt.
 
 `tg://` and `owpg://` links work in both cases — the app registers itself as
 their handler on first launch, no install step involved. What the `.deb` adds is
@@ -55,7 +65,8 @@ refreshes the installed copy.
 ## 🔄 Updates
 
 The client updates itself from the project's GitHub releases: it compares the
-release tag (`O7` → build 7) with the number it was built with, downloads the
+release tag (`O10` → build 10; minor releases such as `O10.1` count as 10.1,
+between `O10` and `O11`) with the number it was built with, downloads the
 file for your platform, verifies its size and SHA-256, and offers the usual
 "Restart and update" button in Advanced settings. Details and the reasoning
 are in [docs/updates.md](docs/updates.md). A build made with release number
@@ -147,9 +158,19 @@ build-windows.bat
 
 It guides you through API credentials, submodules, `prepare`, `configure` and the
 MSBuild step, and remembers your answers in `.owpengram-build.local.json`
-(gitignored). It also asks for the build's **release number** (the N in the
-GitHub tag `ON`); blank means a local build without self-update, and the
+(gitignored). It also asks for the build's **release number** (`N` or `N.M`, as
+in the GitHub tag `ON` / `ON.M`); blank means a local build without self-update, and the
 `OWPENGRAM_BUILD` environment variable skips the question.
+
+A Release build then packs the installer `out\Release\OwpenGram-setup-x64.exe`
+next to `OwpenGram.exe`, with the free [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(install it once per user, no admin: `innosetup-6.x.exe /VERYSILENT /CURRENTUSER /NOICONS`).
+A release build (number other than 0) fails without it; `-NoInstaller` skips
+it. To repack an existing exe:
+`scripts\build-windows-installer.ps1 -Exe out\Release\OwpenGram.exe -Release 11`.
+The setup script is `scripts/windows-installer/OwpenGram.iss`. A release ships
+**both** files: the in-app updater downloads exactly `OwpenGram.exe`, so never
+rename or drop it.
 
 **Requirements:** Visual Studio 2022 Build Tools with the MSVC 14.44 (v143)
 toolset, Python 3.10, Git. x64 builds against **Qt 6**, the upstream default
@@ -177,7 +198,7 @@ initializes submodules, and uses `mold` when available. Output: `out/OwpenGram`.
 **Portable** (`--docker`) builds inside the official Rocky Linux 8 image, so the
 result runs on essentially any Linux from the last ~6 years (Ubuntu 18.04+,
 Debian 10+). Slower — it compiles Qt and WebRTC from scratch once. Output:
-`out-docker/OwpenGram`. This is the binary the Releases tab ships, and the one
+`out-docker/Release/OwpenGram`. This is the binary the Releases tab ships, and the one
 the `.deb` is built from. From Windows, `build-linux.bat` runs the same thing
 through WSL2 + Docker Desktop.
 
@@ -186,12 +207,23 @@ Then, optionally:
 ```bash
 ./install-linux.sh          # per-user install into ~/.local (no root)
 ./package-deb-linux.sh      # -> owpengram-desktop_<version>_amd64.deb
+./package-rpm-linux.sh --docker   # -> owpengram-desktop-<version>-1.x86_64.rpm
 ```
+
+For a release build set the release number and, on a machine with little RAM
+per core, the compile job count: `OWPENGRAM_BUILD=10 OWPENGRAM_BUILD_JOBS=4
+scripts/build-linux.sh --docker`, then package with the same number:
+`OWPENGRAM_BUILD=10 ./package-deb-linux.sh` and `OWPENGRAM_BUILD=10
+./package-rpm-linux.sh --docker`. Releases ship the packages as `OwpenGram.deb`
+and `OwpenGram.rpm` and the binary as `OwpenGram` — the built-in updater looks
+for exactly those names.
 
 `install-linux.sh` gives you the app-menu entry, icons, D-Bus service and a
 `~/.local/bin/OwpenGram` on `PATH` without touching system directories;
 `package-deb-linux.sh` produces the release `.deb` and needs only `dpkg-deb` —
-it runs fine on Arch.
+it runs fine on Arch. `package-rpm-linux.sh` produces the release `.rpm` with
+`rpmbuild`; `--docker` runs it in an `almalinux:9` container, so any machine
+with Docker can make it.
 
 **Requirements:** native mode — Arch/Manjaro (pacman-based) or a distro with
 equivalent packages, CMake, Ninja, Git. Portable mode — Docker.
@@ -200,6 +232,7 @@ equivalent packages, CMake, Ninja, Git. Portable mode — Docker.
 
 - 🚀 [Server](https://github.com/owpengram/owpengram-server)
 - 🤖 [Android client](https://github.com/owpengram/owpengram-android-client)
+- 📱 [iPhone client](https://github.com/owpengram/owpengram-ios)
 - 🌐 [Web client](https://github.com/owpengram/owpengram-web-client)
 - 🎁 [Gift packs](https://github.com/owpengram/owpengram-giftpacks)
 - 🏢 [GitHub organization](https://github.com/owpengram)
@@ -208,6 +241,10 @@ equivalent packages, CMake, Ninja, Git. Portable mode — Docker.
 
 - 📢 Channel: [@owpengram](https://t.me/owpengram)
 - 💬 Chat: [Join the discussion](https://t.me/+sVB6Ymv70jEwNTAy)
+- 𝕏 X: [@owpengram](https://x.com/owpengram)
+- ▶️ YouTube: [@owpengram](https://www.youtube.com/@owpengram)
+- 🎵 TikTok: [@owpengram](https://www.tiktok.com/@owpengram)
+- 🌍 Website: [owpengram.org](https://owpengram.org)
 
 ## 📄 License
 
@@ -216,7 +253,7 @@ Based on [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) —
 
 ### Third-party
 
-* Qt 6 ([LGPL](http://doc.qt.io/qt-6/lgpl.html)) and Qt 5.15 ([LGPL](http://doc.qt.io/qt-5/lgpl.html)) slightly patched
+* Qt 6 ([LGPL](http://doc.qt.io/qt-6/lgpl.html)) slightly patched
 * OpenSSL 3.2.1 ([Apache License 2.0](https://openssl-library.org/source/license/apache-license-2.0.txt))
 * WebRTC ([New BSD License](https://github.com/desktop-app/tg_owt/blob/master/LICENSE))
 * zlib ([zlib License](http://www.zlib.net/zlib_license.html))
@@ -238,8 +275,11 @@ Based on [Telegram Desktop](https://github.com/telegramdesktop/tdesktop) —
 * QR Code generator ([MIT License](https://github.com/nayuki/QR-Code-generator#license))
 * CMake ([New BSD License](https://github.com/Kitware/CMake/blob/master/Copyright.txt))
 * Hunspell ([LGPL](https://github.com/hunspell/hunspell/blob/master/COPYING.LESSER))
-* Ada ([Apache License 2.0](https://github.com/ada-url/ada/blob/main/LICENSE-APACHE))
 * zxcvbn-c ([MIT License](https://github.com/tsyrogit/zxcvbn-c/blob/master/LICENSE.txt))
+* twidget ([BSD 3-Clause License](https://github.com/TelegramMessenger/twidget/blob/main/LICENSE))
+* litehtml ([BSD 3-Clause License](https://github.com/litehtml/litehtml/blob/master/LICENSE))
+* Gumbo ([Apache License 2.0](https://github.com/google/gumbo-parser/blob/master/COPYING))
+* Nova ([Mozilla Public License 2.0](https://github.com/trynova/nova/blob/main/LICENSE.md))
 * FrequencyWords by Hermit Dave ([Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/))
 
 ---

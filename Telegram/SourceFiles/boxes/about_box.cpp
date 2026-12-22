@@ -17,17 +17,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "owpengram/owpengram_updater.h"
 #include "lang/lang_keys.h"
 #include "ui/boxes/confirm_box.h"
-#include "ui/painter.h"
-#include "ui/rect.h"
 #include "ui/text/text_utilities.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
-#include "styles/style_layers.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/vertical_list.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_channel_earn.h"
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
+#include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_premium.h"
 #include "styles/style_settings.h"
@@ -49,11 +50,11 @@ rpl::producer<TextWithEntities> Text2() {
 		lt_gpl_link,
 		rpl::single(tr::link(
 			"GNU GPL",
-			"https://github.com/telegramdesktop/tdesktop/blob/master/LICENSE")),
+			"https://github.com/owpengram/owpengram-desktop-client/blob/main/LICENSE")),
 		lt_github_link,
 		rpl::single(tr::link(
 			"GitHub",
-			"https://github.com/telegramdesktop/tdesktop")),
+			"https://github.com/owpengram/owpengram-desktop-client")),
 		tr::marked);
 }
 
@@ -136,32 +137,21 @@ void AboutBox(not_null<Ui::GenericBox*> box) {
 }
 
 QString telegramFaqLink() {
-	const auto result = u"https://telegram.org/faq"_q;
-	const auto langpacked = [&](const char *language) {
-		return result + '/' + language;
-	};
-	const auto current = Lang::Id();
-	for (const auto language : { "de", "es", "it", "ko" }) {
-		if (current.startsWith(QLatin1String(language))) {
-			return langpacked(language);
-		}
-	}
-	if (current.startsWith(u"pt-br"_q)) {
-		return langpacked("br");
-	}
-	return result;
+	return u"https://owpengram.org/#faq"_q;
 }
 
 namespace {
 
-[[nodiscard]] QString CurrentVersionText(bool withCommit) {
+[[nodiscard]] QString CurrentVersionText(
+		bool withCommit,
+		bool withArchitecture) {
 	auto result = QString::fromLatin1(AppVersionStr);
 	// The single source of truth for this is OWPENGRAM_BUILD, the -D passed
 	// at compile time (see owpengram/owpengram_updater.h): the same number
 	// the updater compares release tags against. A local dev build (0) shows
 	// nothing extra here, same as it disables update checks.
 	if (const auto build = Owpengram::Updater::RunningBuild()) {
-		result += u"_O%1"_q.arg(build);
+		result += u"_O%1"_q.arg(Owpengram::Updater::BuildLabel(build));
 	}
 	if (Core::BuildIsCanary) {
 		result += Core::CanaryVersionSuffix();
@@ -170,9 +160,9 @@ namespace {
 	} else if (AppBetaVersion) {
 		result += " beta";
 	}
-	if (Platform::IsWindows64Bit()) {
+	if (withArchitecture && Platform::IsWindows64Bit()) {
 		result += " x64";
-	} else if (Platform::IsWindowsARM64()) {
+	} else if (withArchitecture && Platform::IsWindowsARM64()) {
 		result += " arm64";
 	}
 #ifdef _DEBUG
@@ -188,12 +178,12 @@ namespace {
 
 } // namespace
 
-QString currentVersionText() {
-	return CurrentVersionText(true);
+QString currentVersionText(bool withArchitecture) {
+	return CurrentVersionText(true, withArchitecture);
 }
 
 QString currentVersionShortText() {
-	return CurrentVersionText(false);
+	return CurrentVersionText(false, true);
 }
 
 void ArchiveHintBox(
@@ -216,7 +206,7 @@ void ArchiveHintBox(
 		const auto widget = box->addRow(std::move(owned), style::al_top);
 		widget->paintRequest(
 		) | rpl::on_next([=] {
-			auto p = Painter(widget);
+			auto p = QPainter(widget);
 			auto hq = PainterHighQualityEnabler(p);
 			p.setPen(Qt::NoPen);
 			p.setBrush(st::activeButtonBg);
@@ -293,7 +283,7 @@ void ArchiveHintBox(
 				box->verticalLayout().get());
 			left->paintRequest(
 			) | rpl::on_next([=] {
-				auto p = Painter(left);
+				auto p = QPainter(left);
 				icon.paint(p, 0, 0, left->width());
 			}, left->lifetime());
 			left->resize(icon.size());

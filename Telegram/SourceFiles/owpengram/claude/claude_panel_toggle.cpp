@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/layers/layer_widget.h"
 #include "window/section_widget.h"
 #include "window/window_adaptive.h"
+#include "window/window_columns.h"
 #include "window/window_session_controller.h"
 #include "styles/style_claude.h"
 #include "styles/style_window.h"
@@ -154,7 +155,7 @@ void OpenPanel(not_null<Window::SessionController*> controller) {
 	} else if (controller->canShowThirdSection()) {
 		// Like Info: the three column layout needs this setting, the
 		// panel is created by MainWidget (ThirdColumnPanel) on relayout.
-		Core::App().settings().setThirdSectionInfoEnabled(true);
+		controller->columns().setThirdSectionInfoEnabled(true);
 		Core::App().saveSettingsDelayed();
 		controller->resizeForThirdSection();
 		controller->updateColumnLayout();

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "mtproto/details/mtproto_rsa_public_key.h"
 #include "mtproto/connection_abstract.h"
+#include "mtproto/facade.h"
 #include "mtproto/mtproto_dh_utils.h"
 #include "base/openssl_help.h"
 #include "base/random.h"
@@ -662,7 +663,9 @@ void DcKeyCreator::dhParamsAnswered(
 			DEBUG_LOG(("AuthKey Error: sha1 did not match, server_nonce: %1, new_nonce %2, encrypted data %3").arg(Logs::mb(&attempt->data.server_nonce, 16).str(), Logs::mb(&attempt->data.new_nonce, 16).str(), Logs::mb(encDHStr.constData(), encDHLen).str()));
 			return failed();
 		}
-		base::unixtime::update(dh_inner_data.vserver_time().v);
+		// Reported to the session's own server clock with the result,
+		// never applied app-wide: see mtproto_server_time.h.
+		_serverTime = dh_inner_data.vserver_time().v;
 
 		// check that dhPrime and (dhPrime - 1) / 2 are really prime
 		if (!IsPrimeAndGood(bytes::make_span(dh_inner_data.vdh_prime().v), dh_inner_data.vg().v)) {
@@ -825,16 +828,19 @@ void DcKeyCreator::done() {
 	Assert(_temporary.stage == Stage::Ready);
 	Assert(_persistent.stage == Stage::Ready || _persistent.stage == Stage::None);
 
+	const auto realDcId = getRealIdFromTemporaryDcId(_dcId);
+	const auto dcId = realDcId ? realDcId : _dcId;
 	auto result = DcKeyResult();
 	result.temporaryKey = std::make_shared<AuthKey>(
 		AuthKey::Type::Temporary,
-		_dcId,
+		dcId,
 		_temporary.authKey);
 	result.temporaryServerSalt = _temporary.data.doneSalt;
+	result.serverTime = _serverTime;
 	if (_persistent.stage == Stage::Ready) {
 		result.persistentKey = std::make_shared<AuthKey>(
 			AuthKey::Type::Generated,
-			_dcId,
+			dcId,
 			_persistent.authKey);
 		result.persistentServerSalt = _persistent.data.doneSalt;
 	}

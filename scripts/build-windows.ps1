@@ -5,7 +5,12 @@ param(
     # Release is the default: Debug builds run 5-15x slower (no optimization,
     # MSVC debug iterators, assertions) and feel laggy when opening chats etc.
     [ValidateSet('Release', 'Debug')]
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    # Don't start the live LAN build page (http://<this-pc>:8090). The full
+    # log is still written to logs\build-windows.log.
+    [switch]$NoMonitor,
+    # Skip packing OwpenGram-setup-x64.exe after a Release build.
+    [switch]$NoInstaller
 )
 
 Set-StrictMode -Version Latest
@@ -19,6 +24,7 @@ $OfficialServerFile = Join-Path $RepoRoot 'Telegram\SourceFiles\owpengram\owpeng
 $SolutionPath = Join-Path $RepoRoot 'out\Telegram.sln'
 $LibrariesRoot = (Resolve-Path (Join-Path $RepoRoot '..')).Path
 $LibrariesMarker = Join-Path $LibrariesRoot 'Libraries\win64\local'
+$PrepareStampFile = Join-Path $LibrariesRoot 'Libraries\win64\owpengram-prepare.stamp'
 
 $TestApiId = '17349'
 $TestApiHash = '344583e45741c457fe1862106095a5eb'
@@ -52,9 +58,71 @@ function Get-ApiCredentials {
     }
 }
 
-function Write-Step([string]$Text) { Write-Host "`n>> $Text" -ForegroundColor Yellow }
-function Write-Ok([string]$Text)   { Write-Host "[OK] $Text" -ForegroundColor Green }
-function Write-Err([string]$Text)   { Write-Host "[X] $Text" -ForegroundColor Red }
+# Whole-build log (logs\build-windows.log) + live LAN progress page, the same
+# tools/build-monitor/build_monitor.py the Linux and macOS scripts use. The
+# page reads only this log; 32-hex tokens (the API hash) are masked here
+# already, before they reach the file.
+$BuildLog = Join-Path $RepoRoot 'logs\build-windows.log'
+$BuildPidFile = Join-Path $RepoRoot 'logs\build-windows.pid'
+$MonitorPidFile = Join-Path $RepoRoot 'logs\build-monitor.pid'
+$script:BuildLogWriter = $null
+
+function Write-BuildLog([string]$Line) {
+    if ($script:BuildLogWriter) {
+        $script:BuildLogWriter.WriteLine(($Line -replace '\b[0-9a-fA-F]{32}\b', '***'))
+    }
+}
+
+function Open-BuildLog {
+    New-Item -ItemType Directory -Force -Path (Split-Path $BuildLog) | Out-Null
+    $stream = [System.IO.File]::Open($BuildLog, 'Create', 'Write', 'ReadWrite')
+    $script:BuildLogWriter = New-Object System.IO.StreamWriter($stream, (New-Object System.Text.UTF8Encoding $false))
+    $script:BuildLogWriter.AutoFlush = $true
+    Set-Content -Path $BuildPidFile -Value $PID -Encoding ASCII
+    Write-BuildLog "START $(Get-Date)"
+    Write-Host "Build log: $BuildLog" -ForegroundColor DarkGray
+}
+
+function Close-BuildLog([int]$Code) {
+    Write-BuildLog "EXIT $Code $(Get-Date)"
+    if ($script:BuildLogWriter) { $script:BuildLogWriter.Dispose(); $script:BuildLogWriter = $null }
+}
+
+function Start-BuildMonitor([string]$Subtitle) {
+    if ($NoMonitor -or $env:OWPENGRAM_BUILD_MONITOR -eq '0') { return }
+    $python = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $python) {
+        Write-Host '[WARN] python not found - live build page disabled.' -ForegroundColor Yellow
+        return
+    }
+    # One page per checkout: replace the one an earlier build left running
+    # (only if that pid really is a python process - pids get reused).
+    if (Test-Path $MonitorPidFile) {
+        $old = Get-Process -Id ([int](Get-Content $MonitorPidFile -Raw).Trim()) -ErrorAction SilentlyContinue
+        if ($old -and $old.ProcessName -like 'python*') { Stop-Process -Id $old.Id -Force; Start-Sleep -Seconds 1 }
+    }
+    $port = if ($env:OWPENGRAM_BUILD_MONITOR_PORT) { $env:OWPENGRAM_BUILD_MONITOR_PORT } else { '8090' }
+    $monitorScript = Join-Path $RepoRoot 'tools\build-monitor\build_monitor.py'
+    $arguments = @("`"$monitorScript`"", '--log', "`"$BuildLog`"", '--pid-file', "`"$BuildPidFile`"",
+        '--port', $port, '--title', '"OwpenGram - Windows build"', '--subtitle', "`"$Subtitle`"")
+    # Hidden window of its own: it outlives this console, so the page keeps
+    # showing the result (or the error) after the build ends.
+    $monitor = Start-Process -FilePath $python.Source -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    Set-Content -Path $MonitorPidFile -Value $monitor.Id -Encoding ASCII
+    Start-Sleep -Seconds 1
+    if ($monitor.HasExited) {
+        Write-Host "[WARN] Live build page did not start (port $port busy?)." -ForegroundColor Yellow
+        return
+    }
+    $ip = (Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway } |
+        Select-Object -First 1 | ForEach-Object { $_.IPv4Address.IPAddress }) | Select-Object -First 1
+    if (-not $ip) { $ip = 'localhost' }
+    Write-Host "Live build page: http://${ip}:$port  (-NoMonitor to skip; Windows may ask to allow python through the firewall)" -ForegroundColor Cyan
+}
+
+function Write-Step([string]$Text) { Write-Host "`n>> $Text" -ForegroundColor Yellow; Write-BuildLog ">> $Text" }
+function Write-Ok([string]$Text)   { Write-Host "[OK] $Text" -ForegroundColor Green; Write-BuildLog "[OK] $Text" }
+function Write-Err([string]$Text)   { Write-Host "[X] $Text" -ForegroundColor Red; Write-BuildLog "[X] $Text" }
 
 function Read-Line([string]$Prompt, [string]$Default) {
     $suffix = if ([string]::IsNullOrWhiteSpace($Default)) { '' } else { " [$Default]" }
@@ -114,6 +182,21 @@ function Find-VcVars {
 # ffmpeg's prepare script appends ":$PKG_CONFIG_PATH". When the variable is
 # empty the trailing ':' stops MSYS from converting the path for the native
 # ucrt64 pkg-config, and ffmpeg then fails with "dav1d not found".
+function Get-RequestedQtVersion {
+    $file = Join-Path $RepoRoot 'Telegram\build\qt_version.py'
+    if (-not (Test-Path $file)) { return $null }
+    $match = Select-String -Path $file -Pattern "os\.environ\['QT'\]\s*=\s*'([0-9.]+)'" | Select-Object -First 1
+    if ($match) { return $match.Matches[0].Groups[1].Value }
+    return $null
+}
+
+function Get-PrepareStamp {
+    $files = @('Telegram\build\prepare\prepare.py', 'Telegram\build\qt_version.py') |
+        ForEach-Object { Join-Path $RepoRoot $_ } |
+        Where-Object { Test-Path $_ }
+    return (($files | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_).Hash }) -join ';')
+}
+
 function Get-PrepareEnvPrefix {
     $pc = Join-Path (Split-Path $RepoRoot -Parent) 'Libraries\win64\local\lib\pkgconfig'
     $posix = '/' + $pc.Substring(0, 1).ToLower() + $pc.Substring(2).Replace('\', '/')
@@ -133,6 +216,7 @@ function Invoke-Vs([string]$Command, [string]$WorkingDirectory, [string]$Label) 
 
     Write-Host "cmd: $Command" -ForegroundColor DarkGray
     Write-Host "log: $logFile" -ForegroundColor DarkGray
+    Write-BuildLog "cmd: $Command"
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'cmd.exe'
@@ -155,7 +239,7 @@ function Invoke-Vs([string]$Command, [string]$WorkingDirectory, [string]$Label) 
                 $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
                 while (-not $reader.EndOfStream) {
                     $line = $reader.ReadLine()
-                    if (-not [string]::IsNullOrWhiteSpace($line)) { Write-Host $line }
+                    if (-not [string]::IsNullOrWhiteSpace($line)) { Write-Host $line; Write-BuildLog $line }
                 }
                 $offset = $stream.Position
             }
@@ -213,11 +297,11 @@ try {
     } else {
         $OwpengramBuild = $null
         do {
-            $answer = (Read-Line 'Release number for this build (the N in tag ON; blank = local dev build, no self-update)' '0').Trim()
-            if ($answer -match '^\d+$') {
+            $answer = (Read-Line 'Release for this build (N or N.M as in tag ON / ON.M, e.g. 10 or 10.1; blank = local dev build, no self-update)' '0').Trim()
+            if ($answer -match '^\d+(\.\d+)?$') {
                 $OwpengramBuild = $answer
             } else {
-                Write-Host '  Enter a whole number, or leave blank for a local dev build.' -ForegroundColor Yellow
+                Write-Host '  Enter N or N.M (for example 10 or 10.1), or leave blank for a local dev build.' -ForegroundColor Yellow
             }
         } while ($null -eq $OwpengramBuild)
     }
@@ -226,6 +310,10 @@ try {
     } else {
         Write-Ok "Release number: $OwpengramBuild (must match tag O$OwpengramBuild once this is published)"
     }
+
+    Open-BuildLog
+    $branch = (& git -C $RepoRoot rev-parse --abbrev-ref HEAD 2>$null)
+    Start-BuildMonitor "$env:COMPUTERNAME - branch $branch - $Configuration - release $OwpengramBuild"
 
     # Servers are now chosen at runtime, so no address/port input is needed.
     # Patching the owpengram default profile is optional: it only runs when both
@@ -259,13 +347,39 @@ try {
     finally { Pop-Location }
     Write-Ok 'Submodules OK'
 
-    if (-not (Test-Path $LibrariesMarker)) {
-        Write-Step 'Prepare libraries (first time, long)'
+    # prepare is incremental (cache_keys per library), so it is re-run whenever
+    # an upstream merge changes prepare.py / qt_version.py or the requested Qt
+    # is not built yet; otherwise it is skipped as before.
+    $qtVersion = Get-RequestedQtVersion
+    $qtDir = if ($qtVersion) { Join-Path $LibrariesRoot "Libraries\win64\Qt-$qtVersion" } else { $null }
+    $prepareStamp = Get-PrepareStamp
+    $previousStamp = if (Test-Path $PrepareStampFile) { (Get-Content $PrepareStampFile -Raw).Trim() } else { '' }
+    $prepareReason = $null
+    if (-not (Test-Path $LibrariesMarker)) { $prepareReason = 'first time, long' }
+    elseif ($qtDir -and -not (Test-Path $qtDir)) { $prepareReason = "Qt $qtVersion not built yet, long" }
+    elseif ($previousStamp -ne $prepareStamp) { $prepareReason = 'prepare.py changed since the last prepare' }
+
+    if ($prepareReason) {
+        Write-Step "Prepare libraries ($prepareReason)"
         # Qt 6, like upstream tdesktop (its Windows default since 7.3.5).
         Invoke-Vs -Command ((Get-PrepareEnvPrefix) + 'Telegram\build\prepare\win.bat silent') -WorkingDirectory $RepoRoot -Label 'prepare'
+        Set-Content -Path $PrepareStampFile -Value $prepareStamp -Encoding ascii
     }
     else {
-        Write-Ok 'Libraries present, skip prepare'
+        Write-Ok "Libraries present (Qt $qtVersion), skip prepare"
+    }
+
+    # A CMake cache configured against another Qt fails with "Configured Qt
+    # version X does not match requested version Y": drop it so configure
+    # starts clean (the build tree is rebuilt anyway after a Qt change).
+    $cmakeCache = Join-Path $RepoRoot 'out\CMakeCache.txt'
+    if ($qtVersion -and (Test-Path $cmakeCache)) {
+        $qtDirLine = Select-String -Path $cmakeCache -Pattern '^Qt6_DIR:PATH=(.*)$' | Select-Object -First 1
+        if ($qtDirLine -and $qtDirLine.Matches[0].Groups[1].Value -notmatch [regex]::Escape("Qt-$qtVersion")) {
+            Remove-Item -Force $cmakeCache
+            Remove-Item -Recurse -Force (Join-Path $RepoRoot 'out\CMakeFiles') -ErrorAction SilentlyContinue
+            Write-Ok "Dropped CMake cache configured for another Qt (now $qtVersion)"
+        }
     }
 
     Write-Step 'CMake configure'
@@ -292,6 +406,21 @@ try {
         $exe = Join-Path $RepoRoot "out\$Configuration\$name"
         if (Test-Path $exe) {
             Write-Ok "EXE: $exe"
+            # The installer (OwpenGram-setup-x64.exe) ships next to the bare
+            # exe in every release: a release build without it fails here,
+            # a dev build only warns. The exe itself is already built.
+            if ($Configuration -eq 'Release' -and -not $NoInstaller) {
+                Write-Step 'Windows installer (Inno Setup)'
+                & (Join-Path $ScriptDir 'build-windows-installer.ps1') -Exe $exe -Release $OwpengramBuild
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Ok "Installer: $(Join-Path (Split-Path $exe) 'OwpenGram-setup-x64.exe')"
+                } elseif ($OwpengramBuild -ne '0') {
+                    throw 'Installer step failed. Fix it and rerun scripts\build-windows-installer.ps1 (the exe is built).'
+                } else {
+                    Write-Host '[WARN] Installer not built (dev build, continuing).' -ForegroundColor Yellow
+                }
+            }
+            Close-BuildLog 0
             exit 0
         }
     }
@@ -299,5 +428,6 @@ try {
 }
 catch {
     Write-Err $_.Exception.Message
+    Close-BuildLog 1
     exit 1
 }

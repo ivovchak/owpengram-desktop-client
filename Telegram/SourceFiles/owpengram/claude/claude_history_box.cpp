@@ -87,7 +87,7 @@ void HistoryRow::resizeEvent(QResizeEvent *e) {
 }
 
 void HistoryRow::paintEvent(QPaintEvent *e) {
-	auto p = Painter(this);
+	auto p = QPainter(this);
 	p.fillRect(rect(), isOver() ? st::windowBgOver : st::windowBg);
 	paintRipple(p, 0, 0);
 
@@ -106,7 +106,8 @@ void HistoryRow::paintEvent(QPaintEvent *e) {
 
 	p.setFont(titleFont);
 	p.setPen(st::windowFg);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left,
 		st::owpengramClaudeHistoryRowTitleTop,
 		width(),
@@ -114,12 +115,14 @@ void HistoryRow::paintEvent(QPaintEvent *e) {
 
 	p.setFont(dateFont);
 	p.setPen(st::windowSubTextFg);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left + available - dateWidth,
 		st::owpengramClaudeHistoryRowTitleTop,
 		width(),
 		_date);
-	p.drawTextLeft(
+	Ui::DrawTextLeft(
+		p,
 		left,
 		st::owpengramClaudeHistoryRowAboutTop,
 		width(),

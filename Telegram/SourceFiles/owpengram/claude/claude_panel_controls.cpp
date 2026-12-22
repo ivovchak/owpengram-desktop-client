@@ -106,7 +106,6 @@ public:
 		const style::Menu &st,
 		Fn<void()> close);
 
-	not_null<QAction*> action() const override;
 	bool isEnabled() const override;
 
 protected:
@@ -124,7 +123,6 @@ private:
 	std::vector<Row> _rows;
 	QString _title;
 	const not_null<Ui::LinkButton*> _seeAll;
-	const not_null<QAction*> _dummyAction;
 
 };
 
@@ -137,8 +135,7 @@ UsageItem::UsageItem(
 	this,
 	tr::lng_owpengram_claude_usage_see_all(tr::now)
 		+ QString::fromUtf8(" \xE2\x86\x92"),
-	st::owpengramClaudeUsageLink))
-, _dummyAction(Ui::CreateChild<QAction>(parent)) {
+	st::owpengramClaudeUsageLink)) {
 	setPointerCursor(false);
 
 	const auto plan = PlanName(CurrentAuthStatus().plan);
@@ -172,10 +169,6 @@ UsageItem::UsageItem(
 		const auto &padding = st::owpengramClaudeUsagePadding;
 		_seeAll->moveToRight(padding.right(), padding.top(), width);
 	}, lifetime());
-}
-
-not_null<QAction*> UsageItem::action() const {
-	return _dummyAction;
 }
 
 bool UsageItem::isEnabled() const {

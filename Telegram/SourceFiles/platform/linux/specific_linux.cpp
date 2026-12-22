@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/update_checker.h"
 #include "core/version.h"
 #include "data/data_location.h"
+#include "platform/linux/widget_helper_linux.h"
 #include "window/window_controller.h"
 #include "webview/platform/linux/webview_linux_webkitgtk.h"
 
@@ -48,12 +49,45 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <unistd.h>
 #include <dirent.h>
 #include <pwd.h>
+#include <dlfcn.h>
 
 namespace {
 
 using namespace gi::repository;
 namespace GObject = gi::repository::GObject;
 using namespace Platform;
+
+// The static binary defines _Xglobal_lock / _XLockMutex_fn / _XUnlockMutex_fn
+// for its bundled libXext & co (see centos_env/Dockerfile, with a private lock
+// layout) and the linker exports them, because the system libcairo's X11
+// dependencies reference them. The system libX11 then binds to those copies:
+// its XInitThreads() sees _Xglobal_lock already set and returns early, so its
+// own locks are never created, while it calls our lock functions on objects
+// of its own layout. Result in every X11 session (Xorg, Xvnc; Wayland was
+// unaffected): a NULL-mutex crash in _XOpenLC, or a hang in
+// XrmGetStringDatabase on a corrupted mutex.
+// Fix it before anything touches Xlib: clear the exported _Xglobal_lock and
+// let the system libX11 run XInitThreads() for real. It then installs its own
+// lock functions and locks into those shared variables, so libX11 and the
+// bundled libraries use one consistent implementation.
+void InitSystemXlibThreads() {
+	const auto handle = dlopen("libX11.so.6", RTLD_LAZY);
+	if (!handle) {
+		return;
+	}
+	const auto own = dlsym(handle, "_Xglobal_lock");
+	const auto used = dlsym(RTLD_DEFAULT, "_Xglobal_lock");
+	using InitThreads = int(*)();
+	const auto init = reinterpret_cast<InitThreads>(
+		dlsym(handle, "XInitThreads"));
+	if (!own || !used || !init || own == used) {
+		// Nothing shadows libX11's own state, Xlib handles itself.
+		return;
+	}
+	*static_cast<void**>(used) = nullptr;
+	init();
+	// Keep libX11 loaded: the locks now live in it.
+}
 
 void PortalAutostart(bool enabled, Fn<void(bool)> done) {
 	const auto executable = ExecutablePathForShortcuts();
@@ -169,55 +203,66 @@ void PortalAutostart(bool enabled, Fn<void(bool)> done) {
 					}
 					commandline.push_back("-autostart");
 
-					interface.call_request_background(
-						base::Platform::XDP::ParentWindowID(parent
-							? parent->windowHandle()
-							: nullptr),
-						GLib::Variant::new_array({
-							GLib::Variant::new_dict_entry(
-								GLib::Variant::new_string("handle_token"),
-								GLib::Variant::new_variant(
-									GLib::Variant::new_string(handleToken))),
-							GLib::Variant::new_dict_entry(
-								GLib::Variant::new_string("reason"),
-								GLib::Variant::new_variant(
-									GLib::Variant::new_string(
-										tr::lng_settings_auto_start(tr::now)
-											.toStdString()))),
-							GLib::Variant::new_dict_entry(
-								GLib::Variant::new_string("autostart"),
-								GLib::Variant::new_variant(
-									GLib::Variant::new_boolean(enabled))),
-							GLib::Variant::new_dict_entry(
-								GLib::Variant::new_string("commandline"),
-								GLib::Variant::new_variant(
-									GLib::Variant::new_strv(commandline))),
-							GLib::Variant::new_dict_entry(
-								GLib::Variant::new_string("dbus-activatable"),
-								GLib::Variant::new_variant(
-									GLib::Variant::new_boolean(false))),
-						}),
-						[=](GObject::Object, Gio::AsyncResult res) mutable {
-							auto &sandbox = Core::Sandbox::Instance();
-							sandbox.customEnterFromEventLoop([&] {
-								const auto result =
-									interface.call_request_background_finish(
-										res);
+					const auto finish = [=](
+							GObject::Object,
+							Gio::AsyncResult res) mutable {
+						auto &sandbox = Core::Sandbox::Instance();
+						sandbox.customEnterFromEventLoop([&] {
+							const auto result =
+								interface.call_request_background_finish(res);
 
-								if (!result) {
-									if (done) {
-										const auto &error = result.error();
-										Gio::DBusErrorNS_::strip_remote_error(
-											error);
-										LOG(("Portal Autostart Error: %1").arg(
-											error.message_().c_str()));
-										done(false);
-									}
-
-									request.disconnect(*signalId);
+							if (!result) {
+								if (done) {
+									const auto &error = result.error();
+									Gio::DBusErrorNS_::strip_remote_error(
+										error);
+									LOG(("Portal Autostart Error: %1").arg(
+										error.message_().c_str()));
+									done(false);
 								}
-							});
+
+								request.disconnect(*signalId);
+							}
 						});
+					};
+
+					const auto parentWindow = parent
+						? parent->windowHandle()
+						: nullptr;
+
+					base::Platform::XDP::ParentWindowID(parentWindow, [=](
+							std::string parentWindowId) mutable {
+						interface.call_request_background(
+							parentWindowId,
+							GLib::Variant::new_array({
+								GLib::Variant::new_dict_entry(
+									GLib::Variant::new_string("handle_token"),
+									GLib::Variant::new_variant(
+										GLib::Variant::new_string(
+											handleToken))),
+								GLib::Variant::new_dict_entry(
+									GLib::Variant::new_string("reason"),
+									GLib::Variant::new_variant(
+										GLib::Variant::new_string(
+											tr::lng_settings_auto_start(
+												tr::now).toStdString()))),
+								GLib::Variant::new_dict_entry(
+									GLib::Variant::new_string("autostart"),
+									GLib::Variant::new_variant(
+										GLib::Variant::new_boolean(enabled))),
+								GLib::Variant::new_dict_entry(
+									GLib::Variant::new_string("commandline"),
+									GLib::Variant::new_variant(
+										GLib::Variant::new_strv(
+											commandline))),
+								GLib::Variant::new_dict_entry(
+									GLib::Variant::new_string(
+										"dbus-activatable"),
+									GLib::Variant::new_variant(
+										GLib::Variant::new_boolean(false))),
+							}),
+							finish);
+					});
 				});
 		});
 }
@@ -523,13 +568,15 @@ void InstallLauncher() {
 	};
 
 	for (const auto &icon : monochromeIcons) {
+		const auto target = symbolicIcons
+			+ ApplicationIconName()
+			+ (!icon.isEmpty() ? u"-"_q + icon : QString())
+			+ u"-symbolic.svg"_q;
+		QFile::remove(target);
 		QFile::copy(
 			u":/gui/icons/tray/monochrome%1.svg"_q.arg(
 				!icon.isEmpty() ? u"_"_q + icon : QString()),
-			symbolicIcons
-				+ ApplicationIconName()
-				+ (!icon.isEmpty() ? u"-"_q + icon : QString())
-				+ u"-symbolic.svg"_q);
+			target);
 	}
 
 	QProcess::execute("update-desktop-database", {
@@ -595,6 +642,13 @@ void PortalCheckScheme(
 					callback(fail);
 				});
 		});
+}
+
+[[nodiscard]] QByteArray ReadCpuFile(const QString &path) {
+	auto file = QFile(path);
+	return file.open(QIODevice::ReadOnly)
+		? file.readAll().trimmed()
+		: QByteArray();
 }
 
 } // namespace
@@ -769,6 +823,9 @@ int psFixPrevious() {
 namespace Platform {
 
 void start() {
+	InitSystemXlibThreads();
+	WidgetHelper::Hold();
+
 	QGuiApplication::setDesktopFileName([&] {
 		if (KSandbox::isFlatpak()) {
 			return qEnvironmentVariable("FLATPAK_ID");
@@ -782,7 +839,11 @@ void start() {
 
 		const auto appId = Branding::LinuxAppId.utf16();
 
-		if (!Core::UpdaterDisabled()) {
+		// The .deb installs /usr/bin/OwpenGram together with
+		// /usr/share/applications/<appId>.desktop; a hashed id there gave the
+		// menu a second, self-created "OwpenGram" entry next to the package's.
+		const auto packaged = (cExeDir() == u"/usr/bin/"_q);
+		if (!Core::UpdaterDisabled() && !packaged) {
 			return appId
 				+ u"._%1"_q.arg(
 					Core::Launcher::Instance().instanceHash().constData());
@@ -907,6 +968,59 @@ QString LocalizedCurrencyName(
 		const QString &currency,
 		const QString &languageId) {
 	return QString();
+}
+
+CoreCounts CountCores() {
+	struct Speed {
+		int64 capacity = 0;
+		int64 frequency = 0;
+	};
+	const auto root = u"/sys/devices/system/cpu/"_q;
+	const auto cpus = QDir(root).entryList(
+		{ u"cpu[0-9]*"_q },
+		QDir::Dirs | QDir::NoDotAndDotDot);
+	auto cores = base::flat_map<QByteArray, Speed>();
+	for (const auto &cpu : cpus) {
+		const auto path = root + cpu + u'/';
+		if (ReadCpuFile(path + u"online"_q) == "0") {
+			continue;
+		}
+		auto core = ReadCpuFile(path + u"topology/core_cpus_list"_q);
+		if (core.isEmpty()) {
+			core = ReadCpuFile(path + u"topology/thread_siblings_list"_q);
+		}
+		if (core.isEmpty()) {
+			return {};
+		}
+		auto &known = cores[core];
+		known.capacity = std::max(
+			known.capacity,
+			ReadCpuFile(path + u"cpu_capacity"_q).toLongLong());
+		known.frequency = std::max(
+			known.frequency,
+			ReadCpuFile(path + u"cpufreq/cpuinfo_max_freq"_q).toLongLong());
+	}
+	const auto count = [&](int64 Speed::*field) {
+		auto fastest = int64();
+		for (const auto &[core, speed] : cores) {
+			if (speed.*field <= 0) {
+				return 0;
+			}
+			fastest = std::max(fastest, speed.*field);
+		}
+		return int(ranges::count_if(cores, [&](const auto &entry) {
+			return (entry.second.*field * 10 >= fastest * 9);
+		}));
+	};
+	const auto capacity = count(&Speed::capacity);
+	return {
+		.physical = int(cores.size()),
+		.performance = capacity ? capacity : count(&Speed::frequency),
+	};
+}
+
+std::vector<QString> KeyboardLanguages() {
+	return {};
 }
 
 void LaunchMaps(const Data::LocationPoint &point, Fn<void()> fail) {

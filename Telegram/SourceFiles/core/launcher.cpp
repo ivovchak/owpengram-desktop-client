@@ -85,19 +85,16 @@ FilteredCommandLineArguments::FilteredCommandLineArguments(
 		pushArgument(argv[i]);
 	}
 
-#ifdef Q_OS_WIN
-	// WHY: as in Qt 5, GDI draws at dpr 1 following the system smoothing,
-	// and unlike DirectWrite it doesn't keep every font file mapped.
-	pushArgument("-platform");
-	pushArgument((OptionFreeType.value() || OptionHighDpiDownscale.value())
-		? "windows:fontengine=freetype"
-		: "windows:fontengine=gdi");
-#elif defined Q_OS_MAC
+#if defined Q_OS_WIN || defined Q_OS_MACOS
 	if (OptionFreeType.value() || OptionHighDpiDownscale.value()) {
 		pushArgument("-platform");
+#ifdef Q_OS_WIN
+		pushArgument("windows:fontengine=freetype");
+#else // Q_OS_WIN
 		pushArgument("cocoa:fontengine=freetype");
+#endif // !Q_OS_WIN
 	}
-#endif // Q_OS_WIN || Q_OS_MAC
+#endif // Q_OS_WIN || Q_OS_MACOS
 
 	pushArgument(nullptr);
 }
@@ -133,7 +130,7 @@ void ComputeDebugMode() {
 	auto file = QFile(debugModeSettingPath);
 	if (file.exists() && file.open(QIODevice::ReadOnly)) {
 		Logs::SetDebugEnabled(file.read(1) != "0");
-#if defined _DEBUG && !defined Q_OS_MAC
+#if defined _DEBUG && !defined Q_OS_MACOS
 	} else {
 		Logs::SetDebugEnabled(true);
 #endif
@@ -334,14 +331,15 @@ Launcher::Launcher(int argc, char *argv[])
 : _argc(argc)
 , _argv(argv)
 , _arguments(readArguments(_argc, _argv))
-, _baseIntegration(_argc, _argv)
+, _baseIntegration(new BaseIntegration(_argc, _argv))
 , _initialWorkingDir(QDir::currentPath() + '/') {
 	crl::toggle_fp_exceptions(true);
 
-	base::Integration::Set(&_baseIntegration);
+	base::Integration::Set(_baseIntegration);
 }
 
 Launcher::~Launcher() {
+	base::Integration::Set(nullptr);
 	InstanceSetter::Instance = nullptr;
 }
 
@@ -447,9 +445,14 @@ int Launcher::exec() {
 		// single file and has none.
 		if (Owpengram::Updater::HasStaged()) {
 			DEBUG_LOG(("Sandbox Info: installing the staged update."));
-			if (Owpengram::Updater::ApplyStaged()) {
-				launchUpdater(UpdaterLaunch::JustRelaunch);
+			// Relaunch either way: when the swap fails (no rights to the
+			// folder, the UAC prompt declined) the current build has to
+			// come back up, or the user is left with nothing running.
+			if (!Owpengram::Updater::ApplyStaged()) {
+				LOG(("Update Error: staged update not installed, "
+					"starting the current build."));
 			}
+			launchUpdater(UpdaterLaunch::JustRelaunch);
 		} else {
 			DEBUG_LOG(("Sandbox Info: executing updater to install update."));
 			if (!launchUpdater(UpdaterLaunch::PerformUpdate)) {

@@ -7,28 +7,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "main/main_account.h"
 
+#include "api/api_updates.h"
 #include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
 #include "core/application.h"
-#include "storage/storage_account.h"
-#include "storage/storage_domain.h" // Storage::StartResult.
-#include "storage/serialize_common.h"
-#include "storage/serialize_peer.h"
-#include "storage/localstorage.h"
+#include "data/data_changes.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "data/data_changes.h"
-#include "window/window_controller.h"
+#include "main/main_app_config.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "mainwidget.h"
 #include "media/audio/media_audio.h"
 #include "mtproto/mtproto_config.h"
-#include "mainwidget.h"
-#include "api/api_updates.h"
-#include "ui/ui_utility.h"
-#include "main/main_app_config.h"
-#include "main/main_session.h"
-#include "main/main_domain.h"
-#include "main/main_session_settings.h"
+#include "mtproto/mtproto_network_hold.h"
+#include "storage/localstorage.h"
+#include "storage/serialize_common.h"
+#include "storage/serialize_peer.h"
+#include "storage/storage_account.h"
+#include "storage/storage_domain.h" // Storage::StartResult.
 #include "owpengram/owpengram_servers.h"
+#include "tgw/tgw_storage.h"
+#include "ui/ui_utility.h"
+#include "window/window_controller.h"
 
 namespace Main {
 namespace {
@@ -81,7 +83,7 @@ Storage::Domain &Account::domainLocal() const {
 	return _domain->local();
 }
 
-[[nodiscard]] Storage::StartResult Account::legacyStart(
+Storage::StartResult Account::legacyStart(
 		const QByteArray &passcode) {
 	Expects(!_appConfig);
 
@@ -120,13 +122,25 @@ void Account::watchProxyChanges() {
 				? std::make_pair(proxy.host, proxy.port)
 				: std::make_pair(QString(), uint32(0));
 		};
-		if (_mtp) {
+		// OwpenGram: an instance off Telegram skips MTProto proxies and
+		// keeps its direct connection when only such a proxy changed.
+		const auto used = [&](
+				not_null<MTP::Instance*> mtp,
+				const MTP::ProxyData &proxy) {
+			return mtp->canUseProxy(proxy) ? proxy : MTP::ProxyData();
+		};
+		const auto affects = [&](not_null<MTP::Instance*> mtp) {
+			return mtp->canUseMtprotoProxy()
+				|| (used(mtp, change.was) != used(mtp, change.now));
+		};
+		if (_mtp && affects(_mtp.get())) {
 			_mtp->restart();
-			if (key(change.was) != key(change.now)) {
+			if (key(used(_mtp.get(), change.was))
+				!= key(used(_mtp.get(), change.now))) {
 				_mtp->reInitConnection(_mtp->mainDcId());
 			}
 		}
-		if (_mtpForKeysDestroy) {
+		if (_mtpForKeysDestroy && affects(_mtpForKeysDestroy.get())) {
 			_mtpForKeysDestroy->restart();
 		}
 	}, _lifetime);
@@ -461,6 +475,9 @@ void Account::startMtp(std::unique_ptr<MTP::Config> config) {
 	fields.config = std::move(config);
 	fields.deviceModel = Platform::DeviceModelPretty();
 	fields.systemVersion = Platform::SystemVersionPretty();
+	// OwpenGram: a signed-out account with no server picked stays offline.
+	MTP::details::HoldNextInstanceNetwork(!_sessionUserId
+		&& !local().readOwpengramServer().has_value());
 	_mtp = std::make_unique<MTP::Instance>(
 		MTP::Instance::Mode::Normal,
 		std::move(fields));
@@ -599,6 +616,7 @@ void Account::loggedOut() {
 	_loggingOut = false;
 	Media::Player::mixer()->stopAndClear();
 	destroySession(DestroyReason::LoggedOut);
+	Tgw::EraseStorage(this);
 	local().reset();
 	cSetOtherOnline(0);
 }
@@ -632,8 +650,11 @@ void Account::destroyMtpKeys(MTP::AuthKeysList &&keys) {
 	) | rpl::on_next([=] {
 		LOG(("MTP Info: all keys scheduled for destroy are destroyed."));
 		crl::on_main(this, [=] {
-			_mtpForKeysDestroy = nullptr;
-			local().writeMtpData();
+			if (_mtpForKeysDestroy
+				&& _mtpForKeysDestroy->getKeysForWrite().empty()) {
+				_mtpForKeysDestroy = nullptr;
+				local().writeMtpData();
+			}
 		});
 	}, _mtpForKeysDestroy->lifetime());
 }

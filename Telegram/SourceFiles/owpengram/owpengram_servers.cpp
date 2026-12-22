@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/facade.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/details/mtproto_rsa_public_key.h"
+#include "mtproto/details/mtproto_server_time.h"
 #include "mtproto/mtproto_dc_options.h"
 #include "mtproto/facade.h"
 #include "mtproto/mtp_instance.h"
@@ -47,7 +48,7 @@ const auto kServerLogosDir = u"owpengram_server_logos"_q;
 const auto kBuiltinIdentityFile = u"owpengram_builtin_identity.json"_q;
 constexpr auto kCheckTimeoutMs = 3000;
 constexpr auto kConnectTimeoutMs = 30000;
-const auto kOfficialDefaultHost = u"152.89.254.50"_q;
+const auto kOfficialDefaultHost = u"57.128.193.50"_q;
 constexpr auto kOfficialDefaultPort = 2398;
 
 // Default RSA public key for the built-in self-hosted OwpenGram server.
@@ -607,8 +608,9 @@ QString FormatEndpoint(const Server &server) {
 
 std::vector<Server> ListServers() {
 	auto result = std::vector<Server>();
-	result.push_back(TelegramServer());
+	// OwpenGram first, Telegram second, then the user's own servers.
 	result.push_back(OfficialServer());
+	result.push_back(TelegramServer());
 	for (const auto &custom : ReadCustomServers()) {
 		result.push_back(custom);
 	}
@@ -805,6 +807,7 @@ void RestoreServerToAccount(not_null<Main::Account*> account) {
 	if (!selection) {
 		// No saved server: ensure the live MTP instance isn't locked either.
 		auto &mtp = account->mtp();
+		MTP::details::SetServerTimeTrusted(&mtp, false);
 		if (mtp.dcOptions().optionsLocked()) {
 			mtp.dcOptions().setOptionsLocked(false);
 		}
@@ -815,6 +818,9 @@ void RestoreServerToAccount(not_null<Main::Account*> account) {
 		return;
 	}
 	auto &mtp = account->mtp();
+	// Only Telegram's clock may set the time the whole app shows; any other
+	// server keeps its own clock to itself (see mtproto_server_time.h).
+	MTP::details::SetServerTimeTrusted(&mtp, server.isTelegram);
 	if (server.isTelegram) {
 		// Same reasoning as RestoreServerToConfig above: a locked instance is
 		// coming from a single-server backend, so DC1/3/4/5 may be poisoned
@@ -893,6 +899,11 @@ QString ServerScopeKeyForAccount(not_null<Main::Account*> account) {
 
 bool ShouldUseCloudLangPack() {
 	return true;
+}
+
+bool AccountUsesTelegramServer(not_null<Main::Account*> account) {
+	return !ReadSavedServerSelection(account)
+		|| CurrentServerForAccount(account).isTelegram;
 }
 
 QString ResolveServerLogoPath(const QString &logoPath) {

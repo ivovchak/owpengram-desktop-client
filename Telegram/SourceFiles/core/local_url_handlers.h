@@ -23,6 +23,10 @@ namespace Window {
 class SessionController;
 } // namespace Window
 
+namespace Main {
+class Session;
+} // namespace Main
+
 namespace Core {
 
 struct LocalUrlHandler {
@@ -35,12 +39,23 @@ struct LocalUrlHandler {
 
 [[nodiscard]] bool TryRouterForLocalUrl(
 	Window::SessionController *controller,
-	const QString &command);
+	const QString &command,
+	const QVariant &context);
 
 [[nodiscard]] const std::vector<LocalUrlHandler> &LocalUrlHandlers();
 [[nodiscard]] const std::vector<LocalUrlHandler> &InternalUrlHandlers();
 
 [[nodiscard]] QString TryConvertUrlToLocal(QString url);
+
+// OwpenGram: a link the client builds itself for an object that lives on this
+// session's own server. On a self-hosted account it is
+// owpg://<link-host>/<meRest> (the t.me-style path, e.g. "nft/<slug>"), routed
+// back to that same server and never mistaken for official Telegram; on an
+// official Telegram account it is the stock tgUrl.
+[[nodiscard]] QString SameServerLink(
+	not_null<Main::Session*> session,
+	const QString &meRest,
+	const QString &tgUrl);
 [[nodiscard]] bool IsGetPremiumLocalUrl(const QString &url);
 
 [[nodiscard]] bool IsMiniAppUrl(const QString &url);
